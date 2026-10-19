@@ -128,6 +128,19 @@ with no cooperation needed from the mod that owns the sound:
      onStopped then falls back to matching any split playing the same sound
      id from the exact same coordinates and source. SoundEngine.isActive is
      likewise forwarded: the original reports active while either half is.
+     Replay guard: those same replaying mods also wrap and re-play the two
+     HALVES the splitter itself hands to the engine. A wrapper is not a
+     StereoChannelSound, so it used to be split AGAIN, its halves wrapped
+     and re-split in turn - one jukebox record cascading into five or more
+     simultaneous sources within a couple of ticks. trySplit therefore
+     refuses to split anything that (a) matches an actively playing split's
+     original by sound id + source + exact position (the replay is swallowed
+     outright - the pair is already audible), or (b) matches a split made
+     within the last two seconds by sound id + source (played untouched, no
+     new split; position cannot be matched here because a replayed half
+     reports the live billboarded position, which moves with the player).
+     An explicit stop clears the two-second entry, so vanilla's stop-then-
+     play on disc changes always re-splits immediately.
 
 AutoStereoSplitter.setEnabled(false) turns the feature off globally;
 AutoStereoSplitter.setSpread(blocks) adjusts how far apart the two virtual

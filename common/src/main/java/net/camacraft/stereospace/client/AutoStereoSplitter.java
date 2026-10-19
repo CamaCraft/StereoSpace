@@ -1,5 +1,6 @@
 package net.camacraft.stereospace.client;
 
+import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.sounds.Sound;
 import net.minecraft.client.resources.sounds.SoundInstance;
@@ -7,13 +8,16 @@ import net.minecraft.client.sounds.SoundEngine;
 import net.minecraft.client.sounds.SoundManager;
 import net.minecraft.client.sounds.WeighedSoundEvents;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
+import net.camacraft.stereospace.StereoSpace;
 import net.camacraft.stereospace.api.StereoSoundChannel;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.Map;
@@ -48,8 +52,20 @@ public final class AutoStereoSplitter {
 	private static float spread = DEFAULT_SPREAD;
 	private static boolean enabled = true;
 
+	/**
+	 * How long after a split a play of the same sound event and source counts
+	 * as a wrapper replay (see the guard in {@link #trySplit}) rather than a
+	 * genuinely new sound. Replaying mods re-play within a few ticks; a stop
+	 * (disc ejected, sound cancelled by its owner) clears the entry early.
+	 */
+	private static final long REPLAY_WINDOW_MS = 2000L;
+
 	private static final Map<ResourceLocation, Boolean> STEREO_FILES = new ConcurrentHashMap<>();
 	private static final Map<SoundInstance, SplitStereoSoundInstance[]> ACTIVE = new IdentityHashMap<>();
+	private static final Map<SplitKey, Long> RECENT_SPLITS = new HashMap<>();
+
+	private record SplitKey(ResourceLocation location, SoundSource source) {
+	}
 
 	private AutoStereoSplitter() {
 	}
@@ -102,15 +118,74 @@ public final class AutoStereoSplitter {
 
 		prune(soundManager);
 
+		// Replay guard: the same sound mods the stop fallback exists for
+		// (Sound Physics forks) cancel a play call and re-play a WRAPPER
+		// around the instance a few ticks later. The wrapper around one of
+		// our halves is not a StereoChannelSound, so without this guard it
+		// would be split again - and its halves wrapped and re-split in
+		// turn, every generation spawning another pair until a single
+		// jukebox record has piled up five or more sources.
+		if (isDuplicateOfActiveSplit(soundManager, instance)) {
+			// The pair for this exact sound is already playing; swallow the
+			// replay outright.
+			StereoSpace.LOGGER.info("Swallowed replayed play of already-split sound {}", instance.getLocation());
+			return true;
+		}
+
+		if (isRecentlySplit(instance)) {
+			// Almost certainly a replayed half whose position has moved with
+			// the billboarding. Let it play untouched instead of cascading;
+			// worst case a genuinely new duplicate plays unsplit.
+			StereoSpace.LOGGER.info("Not re-splitting recently split sound {}", instance.getLocation());
+			return false;
+		}
+
 		SplitStereoSoundInstance left = new SplitStereoSoundInstance(instance, resolved, sound, StereoSoundChannel.LEFT);
 		SplitStereoSoundInstance right = new SplitStereoSoundInstance(instance, resolved, sound, StereoSoundChannel.RIGHT);
 		left.setSibling(right);
 		right.setSibling(left);
 		ACTIVE.put(instance, new SplitStereoSoundInstance[] { left, right });
+		RECENT_SPLITS.put(new SplitKey(instance.getLocation(), instance.getSource()), Util.getMillis());
 
 		engine.play(left);
 		engine.play(right);
 		return true;
+	}
+
+	/**
+	 * True if a split whose halves are still playing was made for this exact
+	 * sound: same sound event, source and position as a tracked original. A
+	 * replaying mod's wrapper delegates all of these to the instance it wraps,
+	 * so a wrapped already-split original matches its own pair here.
+	 */
+	private static boolean isDuplicateOfActiveSplit(SoundManager soundManager, SoundInstance instance) {
+		for (Map.Entry<SoundInstance, SplitStereoSoundInstance[]> entry : ACTIVE.entrySet()) {
+			SoundInstance original = entry.getKey();
+			SplitStereoSoundInstance[] halves = entry.getValue();
+
+			if (original.getLocation().equals(instance.getLocation())
+					&& original.getSource() == instance.getSource()
+					&& original.getX() == instance.getX()
+					&& original.getY() == instance.getY()
+					&& original.getZ() == instance.getZ()
+					&& (soundManager.isActive(halves[0]) || soundManager.isActive(halves[1]))) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * True if this sound event + source was split within the replay window and
+	 * has not been explicitly stopped since. Position is deliberately not part
+	 * of the key: a replayed HALF reports the live billboarded position, which
+	 * moves with the player between the cancel and the replay.
+	 */
+	private static boolean isRecentlySplit(SoundInstance instance) {
+		long now = Util.getMillis();
+		RECENT_SPLITS.values().removeIf(time -> now - time > REPLAY_WINDOW_MS);
+		return RECENT_SPLITS.containsKey(new SplitKey(instance.getLocation(), instance.getSource()));
 	}
 
 	/**
@@ -127,6 +202,11 @@ public final class AutoStereoSplitter {
 		}
 
 		if (halves != null) {
+			// An explicit stop ends the replay window: whatever plays this
+			// sound next (vanilla stops a jukebox before starting the next
+			// disc) is a genuinely new sound and must be split again.
+			RECENT_SPLITS.remove(new SplitKey(instance.getLocation(), instance.getSource()));
+
 			for (SplitStereoSoundInstance half : halves) {
 				half.forceStop();
 				engine.stop(half);
@@ -194,6 +274,7 @@ public final class AutoStereoSplitter {
 	public static void clear() {
 		STEREO_FILES.clear();
 		ACTIVE.clear();
+		RECENT_SPLITS.clear();
 	}
 
 	private static void prune(SoundManager soundManager) {
