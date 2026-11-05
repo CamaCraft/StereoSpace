@@ -106,7 +106,7 @@ with no cooperation needed from the mod that owns the sound:
      the actual .ogg is sniffed for its channel count: the Vorbis
      identification header carries it at a fixed offset after the
      "\x01vorbis" marker, so only the first 256 bytes of the file are read.
-     The verdict is cached per file until the next resource reload.
+     The result is cached per file until the next resource reload.
   3. If the file is stereo, the original play call is cancelled and two
      SplitStereoSoundInstance halves are played instead. Each half wraps the
      original instance and mirrors all of its properties (volume, pitch,
