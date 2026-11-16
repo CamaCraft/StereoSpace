@@ -52,4 +52,4 @@ Publish Camafy to the local Maven repository first (from `CAMAFY/`: `./gradlew b
 
 ## License
 
-MIT. See `LICENSE`.
+GPL-3.0. See `LICENSE`.
