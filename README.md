@@ -33,7 +33,8 @@ StereoSounds.playAttached(entity, MY_STEREO_SONG, SoundSource.RECORDS, 1.0F, 1.0
 
 | Command | What it does |
 |---|---|
-| `/stereospace spread <blocks>` | how far apart the two channels sit |
+| `/stereospace` | the current settings: splitting, spread and debug outlines |
+| `/stereospace spread [<blocks>]` | how far apart the two channels sit (0 to 64; 4 by default); without a number, the current spread |
 | `/stereospace on`, `off` | splitting on or off (sounds already playing keep going) |
 | `/stereospace reset` | the defaults |
 | `/stereospace debug [on\|off]` | outlines round split sounds: red the left source, green the right |
